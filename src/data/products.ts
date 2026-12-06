@@ -1,5 +1,5 @@
 import { CategoryId, Product } from '../types/store';
-import catalogData from './catalog.json';
+import { CATALOG } from './catalog.mjs';
 
 export const CATEGORY_LABELS: Record<CategoryId, string> = {
   laptops: 'Laptops',
@@ -8,7 +8,7 @@ export const CATEGORY_LABELS: Record<CategoryId, string> = {
   accessories: 'Accesorios',
 };
 
-export const PRODUCTS: Product[] = catalogData as Product[];
+export const PRODUCTS: Product[] = CATALOG as Product[];
 
 export function formatPrice(amount: number): string {
   return '$' + new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(amount);

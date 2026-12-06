@@ -148,12 +148,23 @@ export function AssistantDrawer({
         }),
       });
 
-      const data = (await response.json()) as {
+      const rawBody = await response.text();
+      let data: {
         reply?: string;
         actions?: AssistantAction[];
         recommendedProductIds?: string[];
         error?: string;
-      };
+      } = {};
+
+      if (rawBody) {
+        try {
+          data = JSON.parse(rawBody) as typeof data;
+        } catch {
+          throw new Error(
+            'El servicio del asistente no devolvió una respuesta válida. Verificá que el endpoint /api/assistant y la variable GEMINI_API_KEY estén activos.'
+          );
+        }
+      }
 
       if (!response.ok) {
         throw new Error(data.error || 'No se pudo obtener respuesta del asistente.');
