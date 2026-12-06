@@ -1,0 +1,6 @@
+{
+  "name": "Electro — Tienda Online de Tecnología y Hardware",
+  "description": "Tienda online de electrónica, laptops, smartphones, cámaras y accesorios de hardware con catálogo interactivo, vista rápida, favoritos y carrito de compras.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
