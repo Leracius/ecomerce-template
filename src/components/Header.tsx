@@ -6,6 +6,7 @@ import {
   Menu,
   X,
   SlidersHorizontal,
+  Bot,
 } from 'lucide-react';
 import { CategoryId, SearchCategoryFilter } from '../types/store';
 import { formatPrice } from '../data/products';
@@ -22,6 +23,7 @@ interface HeaderProps {
   onOpenWishlist: () => void;
   onOpenCart: () => void;
   onOpenCustomizer: () => void;
+  onOpenAssistant: () => void;
   activeNavSection: string;
   onNavigateCategory: (cat: CategoryId | 'home' | 'hot-deal' | 'top-selling') => void;
   onOpenInfoModal: (topic: 'shipping' | 'warranty') => void;
@@ -39,6 +41,7 @@ export function Header({
   onOpenWishlist,
   onOpenCart,
   onOpenCustomizer,
+  onOpenAssistant,
   activeNavSection,
   onNavigateCategory,
   onOpenInfoModal,
@@ -313,6 +316,17 @@ export function Header({
                 </button>
               </form>
 
+              {/* AI Assistant */}
+              <button
+                type="button"
+                onClick={onOpenAssistant}
+                aria-label="Abrir asistente de compras con IA"
+                className="hidden sm:inline-flex h-11 lg:h-9 px-3 items-center justify-center gap-1.5 border border-[var(--accent)]/40 bg-[var(--accent-soft)] hover:bg-[var(--accent)] text-[var(--accent)] hover:text-white rounded-[var(--radius-control)] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Bot className="w-4 h-4 shrink-0" />
+                <span>Asistente</span>
+              </button>
+
               {/* Wishlist */}
               <button
                 type="button"
@@ -431,6 +445,19 @@ export function Header({
                     </li>
                   );
                 })}
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenAssistant();
+                    }}
+                    className="w-full min-h-[44px] text-left px-3 py-2.5 rounded-[var(--radius-control)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Bot className="w-4 h-4 shrink-0" />
+                    <span>Asistente IA</span>
+                  </button>
+                </li>
               </ul>
             </nav>
           )}

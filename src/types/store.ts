@@ -75,3 +75,24 @@ export interface ThemeConfig {
   showHotDeal: boolean;
   showComparisonColumns: boolean;
 }
+
+export type AssistantAction =
+  | { type: 'add_to_cart'; productId: string; quantity: number }
+  | { type: 'open_product_details'; productId: string }
+  | {
+      type: 'filter_storefront';
+      category: 'all' | CategoryId | 'hot-deal';
+      query?: string;
+    }
+  | { type: 'open_cart' };
+
+export interface AssistantChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  recommendedProductIds?: string[];
+  actionLabels?: string[];
+  hasCartAction?: boolean;
+  isError?: boolean;
+}
+

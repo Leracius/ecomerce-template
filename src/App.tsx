@@ -21,6 +21,7 @@ import { WishlistDrawer } from './components/WishlistDrawer';
 import { FooterInfoTopic, NewsletterAndFooter } from './components/NewsletterAndFooter';
 import { InfoModal } from './components/InfoModal';
 import { ThemeCustomizer } from './components/ThemeCustomizer';
+import { AssistantDrawer } from './components/AssistantDrawer';
 
 export default function App() {
   const [themeConfig, setThemeConfig] = useState<ThemeConfig>(DEFAULT_THEME_CONFIG);
@@ -37,6 +38,7 @@ export default function App() {
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isWishlistOpen, setIsWishlistOpen] = useState(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [infoModalTopic, setInfoModalTopic] = useState<FooterInfoTopic | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -190,6 +192,27 @@ export default function App() {
     setQuickViewProduct(featuredDeal);
   };
 
+  const handleAssistantFilterStorefront = (
+    category: 'all' | CategoryId | 'hot-deal',
+    query?: string
+  ) => {
+    if (query && query.trim()) {
+      setSearchQuery(query.trim());
+      setSearchCategory(category === 'hot-deal' ? 'all' : category);
+      window.setTimeout(() => scrollToElement('search-results'), 80);
+      return;
+    }
+
+    setSearchQuery('');
+    setSearchCategory('all');
+    if (category === 'all') {
+      setNewProductsTab('all');
+      window.setTimeout(() => scrollToElement('new-products'), 80);
+      return;
+    }
+    handleNavigateCategory(category);
+  };
+
   return (
     <div
       style={themeStyle}
@@ -207,6 +230,7 @@ export default function App() {
         onOpenWishlist={() => setIsWishlistOpen(true)}
         onOpenCart={() => setIsCartOpen(true)}
         onOpenCustomizer={() => setIsCustomizerOpen(true)}
+        onOpenAssistant={() => setIsAssistantOpen(true)}
         activeNavSection={activeNavSection}
         onNavigateCategory={handleNavigateCategory}
         onOpenInfoModal={(topic) => setInfoModalTopic(topic)}
@@ -285,6 +309,31 @@ export default function App() {
         onChange={setThemeConfig}
       />
 
+      <AssistantDrawer
+        isOpen={isAssistantOpen}
+        hideLauncher={
+          isCartOpen ||
+          isWishlistOpen ||
+          Boolean(quickViewProduct) ||
+          isCustomizerOpen ||
+          Boolean(infoModalTopic)
+        }
+        products={PRODUCTS}
+        cartItems={cartItems}
+        cartSubtotal={cartSubtotal}
+        onOpenChange={setIsAssistantOpen}
+        onAddToCart={handleAddToCart}
+        onOpenProductDetails={(product) => {
+          setIsAssistantOpen(false);
+          setQuickViewProduct(product);
+        }}
+        onFilterStorefront={handleAssistantFilterStorefront}
+        onOpenCart={() => {
+          setIsAssistantOpen(false);
+          setIsCartOpen(true);
+        }}
+      />
+
       <QuickViewModal
         product={quickViewProduct}
         isWishlisted={quickViewProduct ? wishlistIdSet.has(quickViewProduct.id) : false}
@@ -317,7 +366,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-5 sm:right-5 z-40 bg-[var(--header-bg)] text-white text-xs font-medium px-4 py-3 shadow-lg border border-white/15 rounded-[var(--radius-control)] sm:max-w-xs break-words"
+          className="fixed bottom-20 left-4 right-4 sm:left-auto sm:bottom-20 sm:right-5 z-40 bg-[var(--header-bg)] text-white text-xs font-medium px-4 py-3 shadow-lg border border-white/15 rounded-[var(--radius-control)] sm:max-w-xs break-words"
         >
           {toastMessage}
         </div>
