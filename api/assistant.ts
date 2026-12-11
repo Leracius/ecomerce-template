@@ -1,53 +1,28 @@
-import { handleAssistantRequest } from '../server/assistantService.mjs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isIP } from 'node:net';
+import { assistantHttp } from '../server/assistantHttp.mjs';
 
-interface VercelRequestLike {
-  method?: string;
-  body?: unknown;
-}
-
-interface VercelResponseLike {
-  status?: (code: number) => VercelResponseLike;
-  json?: (body: unknown) => void;
-  statusCode: number;
-  setHeader: (name: string, value: string) => void;
-  end: (chunk?: string) => void;
-}
-
-function sendJson(res: VercelResponseLike, status: number, payload: Record<string, unknown>) {
-  if (typeof res.status === 'function') {
-    const statusRes = res.status(status);
-    if (typeof statusRes.json === 'function') {
-      statusRes.json(payload);
-      return;
-    }
-  }
-  res.statusCode = status;
+export default async function handler(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
+  // Vercel provides this header. Express uses the socket address instead.
+  const forwarded = req.headers['x-vercel-forwarded-for'];
+  const client = typeof forwarded === 'string' && isIP(forwarded) ? forwarded : undefined;
+  res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify(payload));
-}
-
-export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
-  if (req.method === 'OPTIONS') {
-    res.statusCode = 204;
-    res.end();
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: 'Método no permitido. Usá POST.' });
-    return;
-  }
-
-  let parsedBody: unknown = req.body;
-  if (typeof req.body === 'string') {
-    try {
-      parsedBody = JSON.parse(req.body);
-    } catch {
-      sendJson(res, 400, { error: 'El cuerpo JSON enviado no es válido.' });
-      return;
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  try {
+    const result = await assistantHttp({
+      method: req.method,
+      headers: req.headers,
+      readBody: () => req.body,
+      client,
+    });
+    for (const [name, value] of Object.entries(result.headers ?? {})) {
+      res.setHeader(name, value);
     }
+    res.statusCode = result.status;
+    res.end(JSON.stringify(result.payload));
+  } catch {
+    res.statusCode = 500;
+    res.end(JSON.stringify({ error: 'No se pudo procesar la solicitud.' }));
   }
-
-  const result = await handleAssistantRequest(parsedBody);
-  sendJson(res, result.status, result.payload);
 }

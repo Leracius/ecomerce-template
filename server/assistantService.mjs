@@ -64,85 +64,7 @@ const recommendByBudgetTool = {
   },
 };
 
-const addToCartTool = {
-  name: 'add_to_cart',
-  description:
-    'Agrega inmediatamente uno o más productos específicos del catálogo al carrito de compras del usuario cuando el usuario lo solicita explícitamente.',
-  parameters: {
-    type: Type.OBJECT,
-    properties: {
-      productId: {
-        type: Type.STRING,
-        description: 'ID exacto del producto en el catálogo.',
-      },
-      quantity: {
-        type: Type.NUMBER,
-        description: 'Cantidad a agregar (por defecto 1).',
-      },
-    },
-    required: ['productId'],
-  },
-};
-
-const openProductDetailsTool = {
-  name: 'open_product_details',
-  description:
-    'Abre el modal de vista rápida con todas las especificaciones técnicas, reseñas y stock de un producto específico.',
-  parameters: {
-    type: Type.OBJECT,
-    properties: {
-      productId: {
-        type: Type.STRING,
-        description: 'ID exacto del producto del catálogo a inspeccionar.',
-      },
-    },
-    required: ['productId'],
-  },
-};
-
-const filterStorefrontTool = {
-  name: 'filter_storefront',
-  description:
-    'Filtra o desplaza la tienda principal hacia una categoría o búsqueda para que el usuario vea los resultados directamente en la grilla de la tienda.',
-  parameters: {
-    type: Type.OBJECT,
-    properties: {
-      category: {
-        type: Type.STRING,
-        description: 'Categoría destino: all, laptops, smartphones, cameras, accessories o hot-deal.',
-      },
-      query: {
-        type: Type.STRING,
-        description: 'Texto opcional para filtrar el buscador principal de la tienda.',
-      },
-    },
-    required: ['category'],
-  },
-};
-
-const openCartTool = {
-  name: 'open_cart',
-  description:
-    'Abre el panel lateral del carrito de compras para que el usuario revise su pedido o finalice la compra.',
-  parameters: {
-    type: Type.OBJECT,
-    properties: {
-      reason: {
-        type: Type.STRING,
-        description: 'Motivo breve para abrir el carrito.',
-      },
-    },
-  },
-};
-
-const FUNCTION_DECLARATIONS = [
-  searchProductsTool,
-  recommendByBudgetTool,
-  addToCartTool,
-  openProductDetailsTool,
-  filterStorefrontTool,
-  openCartTool,
-];
+const FUNCTION_DECLARATIONS = [searchProductsTool, recommendByBudgetTool];
 
 function buildCatalogPromptText() {
   return CATALOG.map((p) => {
@@ -190,17 +112,19 @@ function normalizeValidProductIds(ids) {
   return matched;
 }
 
-function executeToolCall(name, args, actions, recommendedIds) {
+function executeToolCall(name, args, recommendedIds) {
   if (name === 'search_products') {
     const explicit = normalizeValidProductIds(args.productIds);
     const query = typeof args.query === 'string' ? args.query : '';
     const category = typeof args.category === 'string' ? args.category : 'all';
     const maxPrice = typeof args.maxPrice === 'number' ? args.maxPrice : undefined;
-    const onlyDeals = Boolean(args.onlyDeals);
+    const onlyDeals = args.onlyDeals === true;
 
     const results =
       explicit.length > 0
-        ? explicit.filter((p) => (typeof maxPrice === 'number' ? p.price <= maxPrice : true)).slice(0, 4)
+        ? explicit.filter((p) => (typeof maxPrice === 'number' ? p.price <= maxPrice : true) &&
+            (category === 'all' || p.category === category) &&
+            (!onlyDeals || p.discountPercent || p.isHotDeal)).slice(0, 4)
         : searchCatalogFallback({ query, category, maxPrice, onlyDeals });
 
     for (const item of results) {
@@ -222,30 +146,18 @@ function executeToolCall(name, args, actions, recommendedIds) {
   if (name === 'recommend_by_budget') {
     const budget = typeof args.budget === 'number' && args.budget > 0 ? args.budget : 0;
     const category = typeof args.category === 'string' ? args.category : 'all';
-    const explicit = normalizeValidProductIds(args.selectedProductIds).filter(
-      (p) => p.price <= budget
-    );
-
-    let chosen = [];
-    if (explicit.length > 0) {
-      let running = 0;
-      for (const p of explicit) {
-        if (running + p.price <= budget) {
-          chosen.push(p);
-          running += p.price;
-        }
+    const matches = (p) => (category === 'all' || p.category === category) && p.price <= budget;
+    const explicit = normalizeValidProductIds(args.selectedProductIds).filter(matches);
+    const candidates = explicit.length ? explicit : CATALOG.filter(matches).sort((a, b) => b.price - a.price);
+    const chosen = [];
+    let running = 0;
+    for (const product of candidates) {
+      if (chosen.length === 4) break;
+      if (running + product.price <= budget) {
+        chosen.push(product);
+        running += product.price;
       }
-      if (chosen.length === 0) {
-        chosen = [explicit[0]];
-      }
-    } else {
-      chosen = CATALOG.filter(
-        (p) => (category === 'all' || p.category === category) && p.price <= budget
-      )
-        .sort((a, b) => b.price - a.price)
-        .slice(0, 4);
     }
-
     for (const p of chosen) {
       recommendedIds.add(p.id);
     }
@@ -269,149 +181,26 @@ function executeToolCall(name, args, actions, recommendedIds) {
     };
   }
 
-  if (name === 'add_to_cart') {
-    const productId = typeof args.productId === 'string' ? args.productId : '';
-    const product = CATALOG_BY_ID.get(productId);
-    if (!product) {
-      return { success: false, error: 'Producto no encontrado en el catálogo.' };
-    }
-    if (product.stock <= 0) {
-      return { success: false, error: `${product.name} está sin stock actualmente.` };
-    }
-    const rawQty =
-      typeof args.quantity === 'number' && Number.isFinite(args.quantity) ? Math.round(args.quantity) : 1;
-    const quantity = Math.max(1, Math.min(product.stock, rawQty));
-
-    actions.push({ type: 'add_to_cart', productId: product.id, quantity });
-    recommendedIds.add(product.id);
-
-    return {
-      success: true,
-      productId: product.id,
-      productName: product.name,
-      quantity,
-      unitPrice: product.price,
-      subtotalAdded: product.price * quantity,
-    };
-  }
-
-  if (name === 'open_product_details') {
-    const productId = typeof args.productId === 'string' ? args.productId : '';
-    const product = CATALOG_BY_ID.get(productId);
-    if (!product) {
-      return { success: false, error: 'Producto no encontrado para abrir detalles.' };
-    }
-    actions.push({ type: 'open_product_details', productId: product.id });
-    recommendedIds.add(product.id);
-
-    return {
-      success: true,
-      productId: product.id,
-      productName: product.name,
-      price: product.price,
-    };
-  }
-
-  if (name === 'filter_storefront') {
-    const allowed = new Set(['all', 'laptops', 'smartphones', 'cameras', 'accessories', 'hot-deal']);
-    const rawCat = typeof args.category === 'string' ? args.category : 'all';
-    const category = allowed.has(rawCat) ? rawCat : 'all';
-    const query = typeof args.query === 'string' ? args.query.slice(0, 80) : undefined;
-
-    actions.push({ type: 'filter_storefront', category, query });
-    return { success: true, category, query: query || '' };
-  }
-
-  if (name === 'open_cart') {
-    actions.push({ type: 'open_cart' });
-    return { success: true };
-  }
-
-  return { success: false, error: `Herramienta desconocida: ${name}` };
+  return { error: 'Herramienta no permitida.' };
 }
 
-function getFriendlyGeminiError(err) {
-  const rawMessage = err instanceof Error ? err.message : String(err);
-  if (
-    rawMessage.includes('API_KEY_INVALID') ||
-    rawMessage.includes('PERMISSION_DENIED') ||
-    rawMessage.includes('403')
-  ) {
-    return {
-      status: 403,
-      message: 'No se pudo autenticar con Gemini. Verificá la variable GEMINI_API_KEY en tu entorno.',
-    };
-  }
-  if (rawMessage.includes('RESOURCE_EXHAUSTED') || rawMessage.includes('429')) {
-    return {
-      status: 429,
-      message:
-        'Se alcanzó temporalmente el límite de consultas del asistente. Intentá nuevamente en unos segundos.',
-    };
-  }
-  return {
-    status: 500,
-    message: 'Hubo un problema al consultar el asistente de compras. Por favor intentá de nuevo.',
-  };
+function validMessage(message) {
+  return message && typeof message === 'object' &&
+    (message.role === 'user' || message.role === 'assistant') &&
+    typeof message.text === 'string' && message.text.length <= 1500 &&
+    message.text.trim().length > 0;
 }
 
-/**
- * Handles AI shopping assistant requests for both Express and Vercel Serverless Functions.
- * @param {unknown} rawBody
- */
-export async function handleAssistantRequest(rawBody) {
+export async function handleAssistantRequest(body) {
+  const messages = body?.messages;
+  if (!Array.isArray(messages) || messages.length === 0 || messages.length > 16 ||
+      !messages.every(validMessage) || messages.at(-1).role !== 'user') {
+    return { status: 400, payload: { error: 'Conversación inválida.' } };
+  }
+
   if (!process.env.GEMINI_API_KEY) {
-    return {
-      status: 500,
-      payload: {
-        error:
-          'Falta configurar GEMINI_API_KEY en las variables de entorno (Settings > Secrets o Vercel Environment Variables).',
-      },
-    };
+    return { status: 503, payload: { error: 'El asistente no está disponible en este momento.' } };
   }
-
-  const body = rawBody && typeof rawBody === 'object' ? rawBody : {};
-
-  if (!Array.isArray(body.messages) || body.messages.length === 0) {
-    return {
-      status: 400,
-      payload: { error: 'Se requiere al menos un mensaje para el asistente.' },
-    };
-  }
-
-  const sanitizedMessages = body.messages
-    .slice(-16)
-    .filter((m) => {
-      if (!m || typeof m !== 'object') return false;
-      return (
-        (m.role === 'user' || m.role === 'assistant') &&
-        typeof m.text === 'string' &&
-        m.text.trim().length > 0
-      );
-    })
-    .map((m) => ({
-      role: m.role,
-      text: m.text.trim().slice(0, 1500),
-    }));
-
-  if (
-    sanitizedMessages.length === 0 ||
-    sanitizedMessages[sanitizedMessages.length - 1].role !== 'user'
-  ) {
-    return {
-      status: 400,
-      payload: { error: 'El último mensaje debe ser del usuario.' },
-    };
-  }
-
-  const cartItems = Array.isArray(body.cartSummary?.items) ? body.cartSummary.items : [];
-  const cartItemsText =
-    cartItems.length > 0
-      ? cartItems
-          .slice(0, 20)
-          .map((i) => `${i.quantity}x ${i.name} ($${i.price} c/u)`)
-          .join(', ')
-      : 'Carrito vacío';
 
   const systemInstruction = `Sos el asistente experto de compras de "Electro", una tienda de tecnología y hardware en español (rioplatense/neutro claro, amable, directo y preciso).
 
@@ -425,44 +214,47 @@ CONDICIONES DE LA TIENDA:
 - Medios de pago: Visa, Mastercard, Amex, Transferencia Bancaria, Mercado Pago y Efectivo contra entrega.
 - Garantía oficial de 12 meses en todos los equipos.
 
-ESTADO ACTUAL DEL CARRITO DEL USUARIO:
-- Ítems: ${cartItemsText}
-- Subtotal: $${Number(body.cartSummary?.subtotal || 0)}
-
 REGLAS ESTRICTAS:
 1. Respondé siempre en español claro y conciso (máximo 2-4 oraciones o lista breve sin markdown complejo).
 2. Solo recomendá productos que existan en el CATÁLOGO OFICIAL arriba y respetá exactamente sus precios y stock.
-3. Cuando el usuario busque productos, pida recomendaciones por presupuesto ("por la plata que tengo", "tengo $X"), pida agregar al carrito, pida ver más detalles de un producto, o pida filtrar la tienda/abrir el carrito, USÁ SIEMPRE las herramientas disponibles en lugar de responder solo texto.
+3. Usá las herramientas de solo lectura para recomendar productos. Para compras o detalles, ofrecé las tarjetas oficiales. Nunca afirmes que modificaste el carrito.
 4. Si el presupuesto del usuario es menor al producto más barato ($149), informalo con transparencia y sugerí la opción más cercana.
 5. Nunca inventes precios, cuotas no listadas ni productos inexistentes.`;
 
   const ai = new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY,
     httpOptions: {
+      retryOptions: { attempts: 1 },
       headers: {
         'User-Agent': 'aistudio-build',
       },
     },
   });
 
-  const contents = sanitizedMessages.map((m) => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.text }],
-  }));
+  // Client-supplied history is untrusted, including purported assistant turns.
+  const contents = [{
+    role: 'user',
+    parts: [{ text: JSON.stringify(messages.map(({ role, text }) => ({
+      speaker: role === 'assistant' ? 'respuesta previa no verificada' : 'usuario',
+      text: text.trim(),
+    }))) }],
+  }];
 
-  const actions = [];
   const recommendedIds = new Set();
 
+  const signal = AbortSignal.timeout(12_000);
   try {
     let currentContents = [...contents];
     let finalReply = '';
 
     for (let round = 0; round < 3; round++) {
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
         contents: currentContents,
         config: {
           systemInstruction,
+          abortSignal: signal,
+          maxOutputTokens: 512,
           tools: [{ functionDeclarations: FUNCTION_DECLARATIONS }],
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
@@ -472,11 +264,11 @@ REGLAS ESTRICTAS:
       const functionCalls = response.functionCalls;
 
       if (functionCalls && functionCalls.length > 0 && candidateContent) {
+        if (functionCalls.length > 4) break;
         const responseParts = functionCalls.map((call) => {
           const result = executeToolCall(
             call.name ?? '',
             call.args ?? {},
-            actions,
             recommendedIds
           );
           return {
@@ -499,31 +291,30 @@ REGLAS ESTRICTAS:
         continue;
       }
 
-      finalReply = (response.text ?? '').trim();
+      finalReply = (response.text ?? '').trim().slice(0, 1500);
       break;
     }
 
     if (!finalReply) {
-      finalReply =
-        actions.length > 0
-          ? 'Listo, ejecuté esa acción en la tienda por vos.'
-          : 'Contame qué equipo estás buscando o de qué presupuesto disponés para ayudarte.';
+      finalReply = 'Contame qué equipo estás buscando o qué presupuesto tenés.';
     }
 
     return {
       status: 200,
       payload: {
         reply: finalReply,
-        actions,
         recommendedProductIds: Array.from(recommendedIds).slice(0, 4),
       },
     };
   } catch (err) {
-    console.error('Error en /api/assistant:', err);
-    const friendly = getFriendlyGeminiError(err);
-    return {
-      status: friendly.status,
-      payload: { error: friendly.message },
-    };
+    const upstreamStatus = Number(err?.status);
+    if (signal.aborted) {
+      return { status: 504, payload: { error: 'El asistente tardó demasiado. Intentá nuevamente.' } };
+    }
+    if (upstreamStatus === 429) {
+      return { status: 429, payload: { error: 'El asistente alcanzó su límite temporal.' } };
+    }
+    console.error('Assistant provider request failed', Number.isInteger(upstreamStatus) ? upstreamStatus : 'unknown');
+    return { status: 503, payload: { error: 'El asistente no está disponible en este momento.' } };
   }
 }

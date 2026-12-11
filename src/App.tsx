@@ -192,27 +192,6 @@ export default function App() {
     setQuickViewProduct(featuredDeal);
   };
 
-  const handleAssistantFilterStorefront = (
-    category: 'all' | CategoryId | 'hot-deal',
-    query?: string
-  ) => {
-    if (query && query.trim()) {
-      setSearchQuery(query.trim());
-      setSearchCategory(category === 'hot-deal' ? 'all' : category);
-      window.setTimeout(() => scrollToElement('search-results'), 80);
-      return;
-    }
-
-    setSearchQuery('');
-    setSearchCategory('all');
-    if (category === 'all') {
-      setNewProductsTab('all');
-      window.setTimeout(() => scrollToElement('new-products'), 80);
-      return;
-    }
-    handleNavigateCategory(category);
-  };
-
   return (
     <div
       style={themeStyle}
@@ -319,18 +298,11 @@ export default function App() {
           Boolean(infoModalTopic)
         }
         products={PRODUCTS}
-        cartItems={cartItems}
-        cartSubtotal={cartSubtotal}
         onOpenChange={setIsAssistantOpen}
         onAddToCart={handleAddToCart}
         onOpenProductDetails={(product) => {
           setIsAssistantOpen(false);
           setQuickViewProduct(product);
-        }}
-        onFilterStorefront={handleAssistantFilterStorefront}
-        onOpenCart={() => {
-          setIsAssistantOpen(false);
-          setIsCartOpen(true);
         }}
       />
 

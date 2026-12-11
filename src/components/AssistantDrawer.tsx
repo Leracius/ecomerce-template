@@ -6,12 +6,11 @@ import {
   RotateCcw,
   ShoppingCart,
   Eye,
-  CheckCircle2,
   AlertCircle,
   Loader2,
   ArrowUpRight,
 } from 'lucide-react';
-import { AssistantAction, AssistantChatMessage, CartItem, Product } from '../types/store';
+import { AssistantChatMessage, Product } from '../types/store';
 import { CATEGORY_LABELS, formatPrice } from '../data/products';
 import { ProductVisual } from './ProductVisual';
 
@@ -19,16 +18,9 @@ interface AssistantDrawerProps {
   isOpen: boolean;
   hideLauncher?: boolean;
   products: Product[];
-  cartItems: CartItem[];
-  cartSubtotal: number;
   onOpenChange: (open: boolean) => void;
   onAddToCart: (product: Product, quantity: number) => void;
   onOpenProductDetails: (product: Product) => void;
-  onFilterStorefront: (
-    category: 'all' | 'laptops' | 'smartphones' | 'cameras' | 'accessories' | 'hot-deal',
-    query?: string
-  ) => void;
-  onOpenCart: () => void;
 }
 
 const QUICK_PROMPTS = [
@@ -42,18 +34,15 @@ export function AssistantDrawer({
   isOpen,
   hideLauncher = false,
   products,
-  cartItems,
-  cartSubtotal,
   onOpenChange,
   onAddToCart,
   onOpenProductDetails,
-  onFilterStorefront,
-  onOpenCart,
 }: AssistantDrawerProps) {
   const [messages, setMessages] = useState<AssistantChatMessage[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const pendingRequest = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const productsById = new Map<string, Product>(products.map((p) => [p.id, p]));
@@ -73,48 +62,21 @@ export function AssistantDrawer({
     }
   }, [messages, isLoading, isOpen]);
 
-  const executeActions = (actions: AssistantAction[]): { labels: string[]; hasCartAction: boolean } => {
-    const labels: string[] = [];
-    let hasCartAction = false;
+  useEffect(() => () => pendingRequest.current?.abort(), []);
 
-    for (const action of actions) {
-      if (action.type === 'add_to_cart') {
-        const product = productsById.get(action.productId);
-        if (product) {
-          onAddToCart(product, action.quantity);
-          labels.push(`Agregado al carrito: ${product.name} (×${action.quantity})`);
-          hasCartAction = true;
-        }
-      } else if (action.type === 'open_product_details') {
-        const product = productsById.get(action.productId);
-        if (product) {
-          onOpenProductDetails(product);
-          labels.push(`Ficha abierta: ${product.name}`);
-        }
-      } else if (action.type === 'filter_storefront') {
-        onFilterStorefront(action.category, action.query);
-        const targetLabel =
-          action.category === 'all'
-            ? action.query
-              ? `Búsqueda: “${action.query}”`
-              : 'Catálogo completo'
-            : action.category === 'hot-deal'
-              ? 'Edición Limitada -30%'
-              : CATEGORY_LABELS[action.category];
-        labels.push(`Tienda filtrada en: ${targetLabel}`);
-      } else if (action.type === 'open_cart') {
-        onOpenCart();
-        labels.push('Carrito de compras abierto');
-        hasCartAction = true;
-      }
-    }
-
-    return { labels, hasCartAction };
+  const resetConversation = () => {
+    pendingRequest.current?.abort();
+    pendingRequest.current = null;
+    setIsLoading(false);
+    setMessages([]);
+    setInputValue('');
   };
 
   const sendMessage = async (rawText: string) => {
-    const trimmed = rawText.trim();
-    if (!trimmed || isLoading) return;
+    const trimmed = rawText.trim().slice(0, 1500);
+    if (!trimmed || pendingRequest.current) return;
+    const controller = new AbortController();
+    pendingRequest.current = controller;
 
     const userMsg: AssistantChatMessage = {
       id: `user-${Date.now()}`,
@@ -130,64 +92,40 @@ export function AssistantDrawer({
     try {
       const response = await fetch('/api/assistant', {
         method: 'POST',
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: nextHistory
             .filter((m) => !m.isError)
+            .slice(-16)
             .map((m) => ({ role: m.role, text: m.text })),
-          cartSummary: {
-            count: cartItems.reduce((sum, item) => sum + item.quantity, 0),
-            subtotal: cartSubtotal,
-            items: cartItems.map((item) => ({
-              id: item.product.id,
-              name: item.product.name,
-              quantity: item.quantity,
-              price: item.product.price,
-            })),
-          },
         }),
       });
 
-      const rawBody = await response.text();
-      let data: {
-        reply?: string;
-        actions?: AssistantAction[];
-        recommendedProductIds?: string[];
-        error?: string;
-      } = {};
-
-      if (rawBody) {
-        try {
-          data = JSON.parse(rawBody) as typeof data;
-        } catch {
-          throw new Error(
-            'El servicio del asistente no devolvió una respuesta válida. Verificá que el endpoint /api/assistant y la variable GEMINI_API_KEY estén activos.'
-          );
-        }
-      }
-
       if (!response.ok) {
-        throw new Error(data.error || 'No se pudo obtener respuesta del asistente.');
+        throw new Error(response.status === 429
+          ? 'Demasiadas consultas. Intentá en un minuto.'
+          : 'El asistente no está disponible en este momento.');
       }
-
-      const actions = Array.isArray(data.actions) ? data.actions : [];
-      const { labels, hasCartAction } = executeActions(actions);
+      const data = await response.json();
+      if (pendingRequest.current !== controller) return;
 
       const assistantMsg: AssistantChatMessage = {
         id: `assistant-${Date.now()}`,
         role: 'assistant',
-        text: data.reply || 'Acá tenés las opciones recomendadas.',
-        recommendedProductIds: Array.isArray(data.recommendedProductIds)
-          ? data.recommendedProductIds
+        text: typeof data?.reply === 'string' ? data.reply.slice(0, 1500) : 'Acá tenés las opciones recomendadas.',
+        recommendedProductIds: Array.isArray(data?.recommendedProductIds)
+          ? [...new Set<string>(data.recommendedProductIds.filter(
+              (id: unknown): id is string => typeof id === 'string' && productsById.has(id)
+            ))].slice(0, 4)
           : [],
-        actionLabels: labels,
-        hasCartAction,
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
+      if (pendingRequest.current !== controller) return;
       const errorText =
-        err instanceof Error
+        err instanceof Error && !(err instanceof SyntaxError) && !(err instanceof DOMException)
           ? err.message
           : 'Error de conexión con el asistente. Intentá nuevamente.';
       setMessages((prev) => [
@@ -200,7 +138,10 @@ export function AssistantDrawer({
         },
       ]);
     } finally {
-      setIsLoading(false);
+      if (pendingRequest.current === controller) {
+        pendingRequest.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -246,7 +187,7 @@ export function AssistantDrawer({
                     Asistente Electro
                   </h2>
                   <p className="text-[11px] text-slate-300 mt-1 truncate">
-                    Buscá por presupuesto, specs o acciones directas
+                    Buscá por presupuesto o características
                   </p>
                 </div>
               </div>
@@ -255,7 +196,7 @@ export function AssistantDrawer({
                 {messages.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setMessages([])}
+                    onClick={resetConversation}
                     aria-label="Reiniciar conversación"
                     title="Nueva conversación"
                     className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-300 hover:text-white cursor-pointer rounded-[var(--radius-control)]"
@@ -283,7 +224,7 @@ export function AssistantDrawer({
                       ¡Hola! Soy tu asesor técnico de Electro.
                     </p>
                     <p className="text-xs text-[var(--text-muted)] mt-1.5 leading-relaxed">
-                      Decime qué estás buscando, cuánto querés gastar o pedime directamente que agregue productos al carrito o te muestre sus especificaciones.
+                      Decime qué estás buscando, cuánto querés gastar o pedime que te muestre las especificaciones de un producto. Podés agregarlo desde su tarjeta.
                     </p>
                   </div>
 
@@ -336,20 +277,6 @@ export function AssistantDrawer({
                           <div className="min-w-0 whitespace-pre-line">{msg.text}</div>
                         </div>
 
-                        {msg.actionLabels && msg.actionLabels.length > 0 && (
-                          <div className="space-y-1.5 pt-1 border-t border-[var(--border-color)]">
-                            {msg.actionLabels.map((label, idx) => (
-                              <div
-                                key={`${msg.id}-act-${idx}`}
-                                className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                <span className="min-w-0 break-words">{label}</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
                         {recommendedProducts.length > 0 && (
                           <div className="space-y-2 pt-1">
                             {recommendedProducts.map((product) => (
@@ -395,6 +322,7 @@ export function AssistantDrawer({
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={product.stock <= 0}
                                       onClick={() => onAddToCart(product, 1)}
                                       className="min-h-[36px] px-2.5 py-1.5 text-[11px] font-bold bg-[var(--btn-dark)] hover:bg-[var(--accent)] text-white inline-flex items-center gap-1 rounded-[var(--radius-control)] transition-colors cursor-pointer"
                                     >
@@ -408,19 +336,6 @@ export function AssistantDrawer({
                           </div>
                         )}
 
-                        {msg.hasCartAction && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onOpenChange(false);
-                              onOpenCart();
-                            }}
-                            className="w-full min-h-[40px] px-3 py-2 text-xs font-bold uppercase tracking-wider bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white rounded-[var(--radius-control)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                          >
-                            <ShoppingCart className="w-3.5 h-3.5" />
-                            <span>Ver Carrito</span>
-                          </button>
-                        )}
                       </div>
                     </div>
                   );
@@ -451,6 +366,7 @@ export function AssistantDrawer({
                 ref={inputRef}
                 id="assistant-input"
                 type="text"
+                maxLength={1500}
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 placeholder="Ej: Tengo $1.000, ¿qué me recomendás?"
